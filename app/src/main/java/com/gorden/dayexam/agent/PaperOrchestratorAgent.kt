@@ -7,7 +7,6 @@ import com.gorden.dayexam.parser.extract.ChunkingStrategy
 import com.gorden.dayexam.parser.extract.DocumentExtractors
 import com.gorden.dayexam.parser.extract.ExtractedDocument
 import com.gorden.dayexam.repository.DataRepository
-import com.gorden.dayexam.repository.model.Answer
 import com.gorden.dayexam.repository.model.Element
 import com.gorden.dayexam.repository.model.QuestionDetail
 import com.google.adk.kt.agents.Instruction
@@ -61,7 +60,7 @@ class PaperOrchestratorAgent(
                     DedupeQuestionsTool(),
                     SavePaperTool(),
                 ),
-            maxSteps = 80,
+            maxSteps = 160,
             generateContentConfig =
                 GenerateContentConfig(
                     temperature = 0.1f,
@@ -77,6 +76,7 @@ class PaperOrchestratorAgent(
         var estimatedTotal: Int = 1
         var deduped: Boolean = false
         var saved: Boolean = false
+        var repairBudget: Int = MAX_TOTAL_REPAIRS
         val questions: MutableList<QuestionDetail> = mutableListOf()
         val ranges: MutableList<ParseSegment> = mutableListOf()
         val parseCalls = AtomicInteger(0)
@@ -171,7 +171,9 @@ class PaperOrchestratorAgent(
     ) :
         FunctionTool(
             name = "parse_segment",
-            description = "解析 [start, end) 文本片段为题目；分段大小由你决定，可并行调用。",
+            description =
+                "解析 [start, end) 文本片段为题目；分段大小由你决定，但单段不能超过 " +
+                    "$MAX_SEGMENT_CHARS 个字符，可并行调用。",
         ) {
         override fun declaration(): FunctionDeclaration =
             FunctionDeclaration(
@@ -196,10 +198,41 @@ class PaperOrchestratorAgent(
             if (start < 0 || end > document.text.length || start >= end) {
                 return mapOf("error" to "分段范围非法: $start..$end")
             }
+            // 过大的片段会超出模型上下文，导致整段解析失败；让 agent 自己拆小。
+            if (end - start > MAX_SEGMENT_CHARS) {
+                return mapOf(
+                    "error" to
+                        "片段过长（${end - start} 字符），单段最多 $MAX_SEGMENT_CHARS 字符，" +
+                        "请拆成多个 parse_segment 调用并保证区间连续",
+                )
+            }
             if (session.parseCalls.get() >= 500) {
                 return mapOf("error" to "分段解析次数已达上限")
             }
             session.parseCalls.incrementAndGet()
+
+            // 表格题块：把分段边界扩到整行，避免一行题被切断后按提示词要求跳过。
+            val spans =
+                if (document.chunking == ChunkingStrategy.BLOCKS) {
+                    blockSpans(document.blocks)
+                } else {
+                    emptyList()
+                }
+            val (parseStart, parseEnd) =
+                if (spans.isNotEmpty()) {
+                    // 表格：扩到整行，避免一行题被切断
+                    snapToBlocks(spans, start, end)
+                } else {
+                    // 普通文本：两侧补重叠并对齐整行，避免边界题被截断后跳过
+                    expandSegment(document.text, start, end, SEGMENT_OVERLAP_CHARS)
+                }
+            if (parseStart != start || parseEnd != end) {
+                Log.d(
+                    TAG,
+                    "expand segment $start..$end -> $parseStart..$parseEnd " +
+                        "(blocks=${spans.isNotEmpty()})",
+                )
+            }
 
             return session.parseSemaphore.withPermit {
                 val index = session.segmentIndex.getAndIncrement()
@@ -208,27 +241,48 @@ class PaperOrchestratorAgent(
                         model = model,
                         parsePrompt = parsePrompt,
                         questionTemplate = questionTemplate,
-                        chunk = document.text.substring(start, end),
+                        chunk = document.text.substring(parseStart, parseEnd),
                         index = index,
                     )
                 result.fold(
-                    onSuccess = { questions ->
+                    onSuccess = { parsed ->
+                        // 表格里模型偶尔会跳过个别行（例如没有题型标记的行），按题块补解析。
+                        val repaired =
+                            if (spans.isEmpty()) {
+                                emptyList()
+                            } else {
+                                repairMissingBlocks(
+                                    start = parseStart,
+                                    end = parseEnd,
+                                    spans = spans,
+                                    parsed = parsed,
+                                    parsePrompt = parsePrompt,
+                                    questionTemplate = questionTemplate,
+                                )
+                            }
+                        val questions = parsed + repaired
                         synchronized(session) {
                             session.questions.addAll(questions)
-                            session.ranges.add(ParseSegment(start, end))
+                            session.ranges.add(ParseSegment(parseStart, parseEnd))
                         }
                         val done = synchronized(session) { session.ranges.size }
                         Log.d(
                             TAG,
-                            "parse_segment $start..$end questions=${questions.size} " +
-                                "segments=$done",
+                            "parse_segment $parseStart..$parseEnd questions=${questions.size} " +
+                                "repaired=${repaired.size} segments=$done",
                         )
+                        // agent 自己决定段长，done 可能超过最初的估算值，进度分母要跟着放大。
+                        val total = synchronized(session) {
+                            session.estimatedTotal = maxOf(session.estimatedTotal, done)
+                            session.estimatedTotal
+                        }
                         progressCallback?.invoke(
-                            done.coerceAtMost(session.estimatedTotal),
-                            session.estimatedTotal,
+                            done,
+                            total,
                         )
                         mapOf(
                             "count" to questions.size,
+                            "repaired" to repaired.size,
                             "parsed_total" to synchronized(session) { session.questions.size },
                             "preview" to questions.firstOrNull()?.let(::questionPreview).orEmpty(),
                         )
@@ -238,6 +292,54 @@ class PaperOrchestratorAgent(
                     },
                 )
             }
+        }
+
+        /**
+         * 对区间内「看起来是题目、但没有被解析结果覆盖」的题块单独补解析。
+         * 只对表格（BLOCKS）生效，且有次数上限，避免模型整段解析失败时无限补解析。
+         */
+        private suspend fun repairMissingBlocks(
+            start: Int,
+            end: Int,
+            spans: List<BlockSpan>,
+            parsed: List<QuestionDetail>,
+            parsePrompt: String,
+            questionTemplate: String,
+        ): List<QuestionDetail> {
+            val missing = missingBlocks(spans, start, end, parsed.map(::questionBodyText))
+            if (missing.isEmpty()) return emptyList()
+
+            val allowed =
+                synchronized(session) {
+                    val take = minOf(missing.size, MAX_REPAIRS_PER_SEGMENT, session.repairBudget)
+                    session.repairBudget -= take
+                    take
+                }
+            if (allowed <= 0) return emptyList()
+
+            Log.w(
+                TAG,
+                "segment $start..$end parsed ${parsed.size} questions but ${missing.size} blocks " +
+                    "look uncovered, retrying $allowed",
+            )
+            val repaired = mutableListOf<QuestionDetail>()
+            missing.take(allowed).forEachIndexed { repairIndex, block ->
+                val result =
+                    ChunkParser.parse(
+                        model = model,
+                        parsePrompt = parsePrompt,
+                        questionTemplate = questionTemplate,
+                        chunk = block.text,
+                        index = REPAIR_INDEX_BASE + repairIndex,
+                    )
+                result
+                    .onSuccess { repaired.addAll(it) }
+                    .onFailure {
+                        Log.w(TAG, "repair block ${block.start}..${block.end} failed", it)
+                    }
+            }
+            Log.d(TAG, "repair asked=$allowed parsed=${repaired.size}")
+            return repaired
         }
     }
 
@@ -303,7 +405,10 @@ class PaperOrchestratorAgent(
             ParserContext.saveQuestions(Gson().toJson(questions))
             session.saved = true
             Log.d(TAG, "save_paper questions=${questions.size}")
-            progressCallback?.invoke(session.estimatedTotal, session.estimatedTotal)
+            val total = synchronized(session) {
+                maxOf(session.estimatedTotal, session.ranges.size)
+            }
+            progressCallback?.invoke(total, total)
             return mapOf(
                 "saved" to true,
                 "title" to File(filePath).nameWithoutExtension,
@@ -314,6 +419,16 @@ class PaperOrchestratorAgent(
 
     private companion object {
         private const val TAG = "PaperOrchestrator"
+        /** 单次 parse_segment 的字符上限，避免超出模型上下文。 */
+        private const val MAX_SEGMENT_CHARS = 8_000
+        /** 普通文本分段两侧的重叠字符数，避免题目被切在边界上。 */
+        private const val SEGMENT_OVERLAP_CHARS = 500
+        /** 单个分段里最多补解析多少个题块。 */
+        private const val MAX_REPAIRS_PER_SEGMENT = 20
+        /** 一次导入最多补解析多少个题块，避免模型整段失败时无限调用。 */
+        private const val MAX_TOTAL_REPAIRS = 80
+        /** 补解析使用的 chunk 序号起点，和正常分段区分开。 */
+        private const val REPAIR_INDEX_BASE = 9_000
         private val QUESTION_START =
             Regex(
                 "^\\s*(?:\\d+[.、．)]|[一二三四五六七八九十]+[、.]|第\\s*\\d+\\s*题|" +
@@ -331,6 +446,10 @@ class PaperOrchestratorAgent(
             只需要保证：
             - 解析真实内容，不要编造题目；
             - 最终覆盖整份文档，不要漏掉大段；
+            - 如果 extract_document 返回了 blocks（表格/Excel 题块），优先按 blocks 的区间组合分段，
+              blocks 已经按题块切好，避免把一行题切断；
+            - 分段工具会自动处理边界（表格扩到整行、普通文本两侧补重叠），
+              你只需要保证分段连续覆盖全文，不需要自己留重叠；
             - 保存前先去重；
             - 只有 save_paper 会真正落库，完成后结束。
             """.trimIndent()
@@ -392,49 +511,30 @@ class PaperOrchestratorAgent(
                 .joinToString("") { it.content }
                 .take(100)
 
+        private fun questionBodyText(question: QuestionDetail): String =
+            question.body
+                .filter { it.elementType == Element.TEXT }
+                .joinToString("") { it.content }
+
         private fun isTemplateEcho(question: QuestionDetail): Boolean =
             question.body.any { element ->
                 element.elementType == Element.TEXT &&
                     (element.content.contains("示例题干") || element.content.contains("请勿照抄"))
             }
 
+        /**
+         * 归一化后去重。分段边界重叠、补解析都会让同一道题出现两次，模型两次输出的
+         * 标点/空白/填空线长度可能不同，所以不能再用逐字符比较。
+         */
         private fun deduplicateQuestions(questions: List<QuestionDetail>): List<QuestionDetail> {
-            val unique = mutableListOf<QuestionDetail>()
+            val seen = HashSet<String>(questions.size * 2)
+            val unique = ArrayList<QuestionDetail>(questions.size)
             for (question in questions) {
-                if (unique.none { isSameQuestion(it, question) }) {
+                if (seen.add(QuestionDedupe.key(question))) {
                     unique.add(question)
                 }
             }
             return unique
-        }
-
-        private fun isSameQuestion(q1: QuestionDetail, q2: QuestionDetail): Boolean {
-            if (q1.type != q2.type) return false
-            if (!elementsEquals(q1.body, q2.body)) return false
-            if (q1.options.size != q2.options.size) return false
-            for (index in q1.options.indices) {
-                if (!elementsEquals(q1.options[index].element, q2.options[index].element)) {
-                    return false
-                }
-            }
-            return answerEquals(q1.answer, q2.answer)
-        }
-
-        private fun elementsEquals(list1: List<Element>, list2: List<Element>): Boolean {
-            if (list1.size != list2.size) return false
-            for (index in list1.indices) {
-                val e1 = list1[index]
-                val e2 = list2[index]
-                if (e1.elementType != e2.elementType) return false
-                if (e1.content != e2.content) return false
-            }
-            return true
-        }
-
-        private fun answerEquals(a1: Answer, a2: Answer): Boolean {
-            if (a1.tfAnswer != a2.tfAnswer) return false
-            if (a1.optionAnswer != a2.optionAnswer) return false
-            return elementsEquals(a1.commonAnswer, a2.commonAnswer)
         }
 
         private fun loadAssetText(context: android.content.Context, fileName: String): String =

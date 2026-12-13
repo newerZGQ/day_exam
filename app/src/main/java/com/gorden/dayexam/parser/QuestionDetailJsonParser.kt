@@ -90,6 +90,7 @@ object QuestionDetailJsonParser {
         val body = elementsText(question.body).trim()
         if (body.length < 4) return false
         if (body in INVALID_BODIES) return false
+        if (isHeaderRow(body)) return false
         if (
             (question.type == QuestionType.SINGLE_CHOICE ||
                 question.type == QuestionType.MULTIPLE_CHOICE) &&
@@ -264,4 +265,22 @@ object QuestionDetailJsonParser {
     }
 
     private val INVALID_BODIES = setOf("选项", "答案", "题目", "题干")
+
+    /** 表格表头被模型当成题目输出时丢弃，避免试卷里出现一条 "Topic | OptionList | ..."。 */
+    private fun isHeaderRow(body: String): Boolean {
+        val tokens =
+            body.lowercase()
+                .split(Regex("[^0-9a-zA-Z\\u4e00-\\u9fa5]+"))
+                .filter { it.isNotBlank() }
+        if (tokens.isNotEmpty() && tokens.all { it in HEADER_WORDS }) return true
+        val normalized = tokens.joinToString("")
+        return normalized.startsWith("topic") && normalized.contains("option")
+    }
+
+    private val HEADER_WORDS =
+        setOf(
+            "topic", "question", "optionlist", "options", "option", "result",
+            "answer", "explain", "type", "chapter",
+            "题目", "题干", "选项", "答案", "解析", "题型", "章节", "问题", "试题",
+        )
 }

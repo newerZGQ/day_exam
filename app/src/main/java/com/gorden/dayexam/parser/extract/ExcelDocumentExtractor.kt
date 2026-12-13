@@ -8,7 +8,7 @@ class ExcelDocumentExtractor : DocumentExtractor {
     override val extensions: Set<String> = setOf("xls", "xlsx")
 
     override suspend fun extract(file: File): ExtractedDocument {
-        val blocks = ExcelTextExtractor.extractQuestionBlocks(file.absolutePath)
+        val blocks = ExcelTextExtractor.extractQuestionBlocks(file.absolutePath, preserveColumns = true)
         return ExtractedDocument(
             format = formatName,
             text = blocks.joinToString("\n\n"),

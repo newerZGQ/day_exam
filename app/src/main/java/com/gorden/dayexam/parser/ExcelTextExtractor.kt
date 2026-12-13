@@ -19,14 +19,18 @@ object ExcelTextExtractor {
         return extractQuestionBlocks(filePath).joinToString("\n\n")
     }
 
-    fun extractQuestionBlocks(filePath: String): List<String> {
+    /**
+     * @param preserveColumns 为 true 时保留空单元格，让表格的列对得上（AI 解析用）。
+     *        例如某行没有选项时，答案列不会左移；否则模型会把「答案」误当成「选项」。
+     */
+    fun extractQuestionBlocks(filePath: String, preserveColumns: Boolean = false): List<String> {
         val formatter = DataFormatter()
         val blocks = mutableListOf<String>()
         val file = File(filePath)
         openWorkbook(file).use { workbook ->
             for (sheetIndex in 0 until workbook.numberOfSheets) {
                 val sheet = workbook.getSheetAt(sheetIndex)
-                val sheetBlocks = extractQuestionBlocks(sheet, formatter)
+                val sheetBlocks = extractQuestionBlocks(sheet, formatter, preserveColumns)
                 blocks.addAll(sheetBlocks)
                 Log.d(TAG, "sheet=${sheet.sheetName} questionBlocks=${sheetBlocks.size}")
             }
@@ -35,7 +39,11 @@ object ExcelTextExtractor {
         return blocks
     }
 
-    private fun extractQuestionBlocks(sheet: Sheet, formatter: DataFormatter): List<String> {
+    private fun extractQuestionBlocks(
+        sheet: Sheet,
+        formatter: DataFormatter,
+        preserveColumns: Boolean,
+    ): List<String> {
         val blocks = mutableListOf<String>()
         val groupedRanges = groupRowsByFirstColumn(sheet)
         for (range in groupedRanges) {
@@ -48,13 +56,21 @@ object ExcelTextExtractor {
                     continue
                 }
                 for (cellIndex in 0 until lastCellNum) {
-                    val cell = row.getCell(cellIndex) ?: continue
-                    val value = formatter.formatCellValue(cell).trim()
-                    if (value.isNotEmpty()) {
+                    val cell = row.getCell(cellIndex)
+                    val value = cell?.let { formatter.formatCellValue(it).trim() }.orEmpty()
+                    if (preserveColumns) {
+                        cells.add(value)
+                    } else if (value.isNotEmpty()) {
                         cells.add(value)
                     }
                 }
-                if (cells.isNotEmpty()) {
+                if (preserveColumns) {
+                    // 去掉末尾的空列，但保留中间的空列
+                    while (cells.isNotEmpty() && cells.last().isEmpty()) {
+                        cells.removeAt(cells.size - 1)
+                    }
+                }
+                if (cells.any { it.isNotEmpty() }) {
                     lines.add(cells.joinToString(" | "))
                 }
             }
