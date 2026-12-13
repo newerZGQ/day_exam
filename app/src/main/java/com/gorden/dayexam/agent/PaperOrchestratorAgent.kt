@@ -1,0 +1,443 @@
+package com.gorden.dayexam.agent
+
+import android.util.Log
+import com.gorden.dayexam.ContextHolder
+import com.gorden.dayexam.parser.ParserContext
+import com.gorden.dayexam.parser.extract.ChunkingStrategy
+import com.gorden.dayexam.parser.extract.DocumentExtractors
+import com.gorden.dayexam.parser.extract.ExtractedDocument
+import com.gorden.dayexam.repository.DataRepository
+import com.gorden.dayexam.repository.model.Answer
+import com.gorden.dayexam.repository.model.Element
+import com.gorden.dayexam.repository.model.QuestionDetail
+import com.google.adk.kt.agents.Instruction
+import com.google.adk.kt.agents.LlmAgent
+import com.google.adk.kt.models.Model
+import com.google.adk.kt.tools.FunctionTool
+import com.google.adk.kt.tools.ToolContext
+import com.google.adk.kt.types.FunctionDeclaration
+import com.google.adk.kt.types.GenerateContentConfig
+import com.google.adk.kt.types.Schema
+import com.google.adk.kt.types.Type
+import com.google.gson.Gson
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+data class ParseSegment(val start: Int, val end: Int)
+
+/**
+ * Fully agent-orchestrated import:
+ * extract -> read/inspect -> choose segments -> parse segments -> dedupe -> save.
+ *
+ * Everything except the actual persistence is a tool; the LLM decides the order and the segment
+ * boundaries. [SavePaperTool] is the only place that writes Room/files.
+ */
+class PaperOrchestratorAgent(
+    private val filePath: String,
+    private val fileHash: String,
+    private val model: Model,
+    private val progressCallback: (suspend (Int, Int) -> Unit)? = null,
+) {
+    private val session = Session()
+
+    val saved: Boolean
+        get() = session.saved
+
+    fun buildAgent(): LlmAgent {
+        val context = ContextHolder.application
+        val parsePrompt = loadAssetText(context, "parse_prompt.txt")
+        val questionTemplate = loadAssetText(context, "question_template.json")
+        return LlmAgent(
+            name = "paper_orchestrator",
+            model = model,
+            instruction = Instruction(ORCHESTRATOR_PROMPT),
+            tools =
+                listOf(
+                    ExtractDocumentTool(),
+                    ReadTextTool(),
+                    ParseSegmentTool(parsePrompt, questionTemplate),
+                    DedupeQuestionsTool(),
+                    SavePaperTool(),
+                ),
+            maxSteps = 80,
+            generateContentConfig =
+                GenerateContentConfig(
+                    temperature = 0.1f,
+                    maxOutputTokens = 2048,
+                ),
+        )
+    }
+
+    private inner class Session {
+        var document: ExtractedDocument? = null
+        var extracted: Boolean = false
+        var reads: Int = 0
+        var estimatedTotal: Int = 1
+        var deduped: Boolean = false
+        var saved: Boolean = false
+        val questions: MutableList<QuestionDetail> = mutableListOf()
+        val ranges: MutableList<ParseSegment> = mutableListOf()
+        val parseCalls = AtomicInteger(0)
+        val segmentIndex = AtomicInteger(0)
+        val parseSemaphore = Semaphore(8)
+    }
+
+    private inner class ExtractDocumentTool :
+        FunctionTool(
+            name = "extract_document",
+            description = "抽取当前导入文件的内容，返回格式、长度、预览和题号候选位置。",
+        ) {
+        override fun declaration(): FunctionDeclaration =
+            FunctionDeclaration(
+                name = name,
+                description = description,
+                parameters = Schema(type = Type.OBJECT),
+            )
+
+        override suspend fun execute(context: ToolContext, args: Map<String, Any?>): Any {
+            if (session.extracted) return documentInfo()
+            val document = DocumentExtractors.extract(File(filePath))
+            session.document = document
+            session.extracted = true
+            session.estimatedTotal =
+                ((document.text.length + 1499) / 1500).coerceAtLeast(1)
+            Log.d(
+                TAG,
+                "extract format=${document.format} chars=${document.text.length} " +
+                    "estimatedSegments=${session.estimatedTotal}",
+            )
+            progressCallback?.invoke(0, session.estimatedTotal)
+            return documentInfo()
+        }
+
+        private fun documentInfo(): Map<String, Any> {
+            val document = session.document ?: return mapOf("error" to "document not extracted")
+            return mapOf(
+                "format" to document.format,
+                "length" to document.text.length,
+                "line_count" to (document.text.count { it == '\n' } + 1),
+                "preview" to document.text.take(600),
+                "blocks" to blockRanges(document),
+                "candidates" to
+                    candidateOffsets(document.text).take(120).map {
+                        mapOf("offset" to it.first, "line" to it.second.take(100))
+                    },
+            )
+        }
+    }
+
+    private inner class ReadTextTool :
+        FunctionTool(
+            name = "read_text",
+            description = "读取文档 [offset, offset+length) 的文本，用于确认分段边界；最多读取 8 次。",
+        ) {
+        override fun declaration(): FunctionDeclaration =
+            FunctionDeclaration(
+                name = name,
+                description = description,
+                parameters =
+                    Schema(
+                        type = Type.OBJECT,
+                        properties =
+                            mapOf(
+                                "offset" to Schema(type = Type.INTEGER),
+                                "length" to Schema(type = Type.INTEGER),
+                            ),
+                        required = listOf("offset", "length"),
+                    ),
+            )
+
+        override suspend fun execute(context: ToolContext, args: Map<String, Any?>): Any {
+            val document = session.document ?: return mapOf("error" to "请先调用 extract_document")
+            if (session.reads >= 20) return mapOf("error" to "读取次数已达上限，请开始分段解析")
+            session.reads++
+            val start = ((args["offset"] as? Number)?.toInt() ?: 0).coerceIn(0, document.text.length)
+            val size = ((args["length"] as? Number)?.toInt() ?: 2000).coerceIn(200, 4000)
+            val end = (start + size).coerceAtMost(document.text.length)
+            Log.d(TAG, "read_text $start..$end (read ${session.reads}/20)")
+            return mapOf(
+                "offset" to start,
+                "end" to end,
+                "text" to document.text.substring(start, end),
+            )
+        }
+    }
+
+    private inner class ParseSegmentTool(
+        private val parsePrompt: String,
+        private val questionTemplate: String,
+    ) :
+        FunctionTool(
+            name = "parse_segment",
+            description = "解析 [start, end) 文本片段为题目；分段大小由你决定，可并行调用。",
+        ) {
+        override fun declaration(): FunctionDeclaration =
+            FunctionDeclaration(
+                name = name,
+                description = description,
+                parameters =
+                    Schema(
+                        type = Type.OBJECT,
+                        properties =
+                            mapOf(
+                                "start" to Schema(type = Type.INTEGER),
+                                "end" to Schema(type = Type.INTEGER),
+                            ),
+                        required = listOf("start", "end"),
+                    ),
+            )
+
+        override suspend fun execute(context: ToolContext, args: Map<String, Any?>): Any {
+            val document = session.document ?: return mapOf("error" to "请先调用 extract_document")
+            val start = (args["start"] as? Number)?.toInt() ?: return mapOf("error" to "start 缺失")
+            val end = (args["end"] as? Number)?.toInt() ?: return mapOf("error" to "end 缺失")
+            if (start < 0 || end > document.text.length || start >= end) {
+                return mapOf("error" to "分段范围非法: $start..$end")
+            }
+            if (session.parseCalls.get() >= 500) {
+                return mapOf("error" to "分段解析次数已达上限")
+            }
+            session.parseCalls.incrementAndGet()
+
+            return session.parseSemaphore.withPermit {
+                val index = session.segmentIndex.getAndIncrement()
+                val result =
+                    ChunkParser.parse(
+                        model = model,
+                        parsePrompt = parsePrompt,
+                        questionTemplate = questionTemplate,
+                        chunk = document.text.substring(start, end),
+                        index = index,
+                    )
+                result.fold(
+                    onSuccess = { questions ->
+                        synchronized(session) {
+                            session.questions.addAll(questions)
+                            session.ranges.add(ParseSegment(start, end))
+                        }
+                        val done = synchronized(session) { session.ranges.size }
+                        Log.d(
+                            TAG,
+                            "parse_segment $start..$end questions=${questions.size} " +
+                                "segments=$done",
+                        )
+                        progressCallback?.invoke(
+                            done.coerceAtMost(session.estimatedTotal),
+                            session.estimatedTotal,
+                        )
+                        mapOf(
+                            "count" to questions.size,
+                            "parsed_total" to synchronized(session) { session.questions.size },
+                            "preview" to questions.firstOrNull()?.let(::questionPreview).orEmpty(),
+                        )
+                    },
+                    onFailure = { error ->
+                        mapOf("error" to (error.message ?: "parse failed"))
+                    },
+                )
+            }
+        }
+    }
+
+    private inner class DedupeQuestionsTool :
+        FunctionTool(
+            name = "dedupe_questions",
+            description = "对已解析题目去重并过滤模板回显；必须在 save_paper 之前调用。",
+        ) {
+        override fun declaration(): FunctionDeclaration =
+            FunctionDeclaration(
+                name = name,
+                description = description,
+                parameters = Schema(type = Type.OBJECT),
+            )
+
+        override suspend fun execute(context: ToolContext, args: Map<String, Any?>): Any {
+            if (!session.extracted) return mapOf("error" to "请先调用 extract_document")
+            val before = synchronized(session) { session.questions.size }
+            if (before == 0) return mapOf("error" to "没有可去重的题目，请先 parse_segment")
+            synchronized(session) {
+                val unique =
+                    deduplicateQuestions(
+                        session.questions.filterNot(::isTemplateEcho),
+                    )
+                session.questions.clear()
+                session.questions.addAll(unique)
+                session.deduped = true
+            }
+            val after = synchronized(session) { session.questions.size }
+            Log.d(TAG, "dedupe $before -> $after")
+            return mapOf("before" to before, "after" to after)
+        }
+    }
+
+    private inner class SavePaperTool :
+        FunctionTool(
+            name = "save_paper",
+            description = "校验分段覆盖后落库；这是唯一写数据库/缓存的操作。",
+        ) {
+        override fun declaration(): FunctionDeclaration =
+            FunctionDeclaration(
+                name = name,
+                description = description,
+                parameters = Schema(type = Type.OBJECT),
+            )
+
+        override suspend fun execute(context: ToolContext, args: Map<String, Any?>): Any {
+            val document = session.document ?: return mapOf("error" to "请先调用 extract_document")
+            if (!session.deduped) return mapOf("error" to "请先调用 dedupe_questions")
+            if (session.saved) return mapOf("error" to "已经落库，请结束")
+            val ranges = synchronized(session) { session.ranges.toList().sortedBy { it.start } }
+            val coverageError = validateCoverage(document.text.length, ranges)
+            if (coverageError != null) return mapOf("error" to coverageError)
+            val questions = synchronized(session) { session.questions.toList() }
+            if (questions.isEmpty()) return mapOf("error" to "没有可保存的题目")
+
+            DataRepository.insertPaperWithHash(
+                title = File(filePath).nameWithoutExtension,
+                path = filePath,
+                hash = fileHash,
+                questionCount = questions.size,
+            )
+            ParserContext.saveQuestions(Gson().toJson(questions))
+            session.saved = true
+            Log.d(TAG, "save_paper questions=${questions.size}")
+            progressCallback?.invoke(session.estimatedTotal, session.estimatedTotal)
+            return mapOf(
+                "saved" to true,
+                "title" to File(filePath).nameWithoutExtension,
+                "questions" to questions.size,
+            )
+        }
+    }
+
+    private companion object {
+        private const val TAG = "PaperOrchestrator"
+        private val QUESTION_START =
+            Regex(
+                "^\\s*(?:\\d+[.、．)]|[一二三四五六七八九十]+[、.]|第\\s*\\d+\\s*题|" +
+                    "填空|单选|多选|判断|问答|Question\\s*\\d+)",
+                RegexOption.IGNORE_CASE,
+            )
+
+        private val ORCHESTRATOR_PROMPT =
+            """
+            你是试卷导入 Agent。目标：把用户导入的文件解析成一份结构化试卷，并保存到 App 的试卷库。
+
+            你可以使用 extract_document、read_text、parse_segment、dedupe_questions、
+            save_paper 等工具。读取顺序、分段大小、并行数量、重试策略都由你根据文档内容自行判断。
+
+            只需要保证：
+            - 解析真实内容，不要编造题目；
+            - 最终覆盖整份文档，不要漏掉大段；
+            - 保存前先去重；
+            - 只有 save_paper 会真正落库，完成后结束。
+            """.trimIndent()
+
+        private fun candidateOffsets(text: String): List<Pair<Int, String>> {
+            val result = mutableListOf<Pair<Int, String>>()
+            var offset = 0
+            for (line in text.lines()) {
+                if (QUESTION_START.containsMatchIn(line)) {
+                    result.add(offset to line.trim())
+                }
+                offset += line.length + 1
+            }
+            return result
+        }
+
+        private fun validateCoverage(textLength: Int, ranges: List<ParseSegment>): String? {
+            if (ranges.isEmpty()) return "还没有任何分段"
+            if (ranges.first().start != 0) return "分段必须从 0 开始"
+            if (ranges.last().end != textLength) return "分段必须覆盖到 $textLength"
+            for (index in ranges.indices) {
+                val current = ranges[index]
+                if (current.start < 0 || current.end > textLength || current.start >= current.end) {
+                    return "分段范围非法: ${current.start}..${current.end}"
+                }
+                if (index > 0) {
+                    val previous = ranges[index - 1]
+                    if (current.start > previous.end) {
+                        return "分段之间有空隙: ${previous.end}..${current.start}"
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun blockRanges(document: ExtractedDocument): List<Map<String, Any>> {
+            if (document.chunking != ChunkingStrategy.BLOCKS) return emptyList()
+            val result = mutableListOf<Map<String, Any>>()
+            var offset = 0
+            for (block in document.blocks) {
+                val end = offset + block.length
+                if (end > offset) {
+                    result.add(
+                        mapOf(
+                            "start" to offset,
+                            "end" to end,
+                            "preview" to block.take(80),
+                        )
+                    )
+                }
+                offset = end + 2 // blocks are joined with "\n\n"
+            }
+            return result
+        }
+
+        private fun questionPreview(question: QuestionDetail): String =
+            question.body
+                .filter { it.elementType == Element.TEXT }
+                .joinToString("") { it.content }
+                .take(100)
+
+        private fun isTemplateEcho(question: QuestionDetail): Boolean =
+            question.body.any { element ->
+                element.elementType == Element.TEXT &&
+                    (element.content.contains("示例题干") || element.content.contains("请勿照抄"))
+            }
+
+        private fun deduplicateQuestions(questions: List<QuestionDetail>): List<QuestionDetail> {
+            val unique = mutableListOf<QuestionDetail>()
+            for (question in questions) {
+                if (unique.none { isSameQuestion(it, question) }) {
+                    unique.add(question)
+                }
+            }
+            return unique
+        }
+
+        private fun isSameQuestion(q1: QuestionDetail, q2: QuestionDetail): Boolean {
+            if (q1.type != q2.type) return false
+            if (!elementsEquals(q1.body, q2.body)) return false
+            if (q1.options.size != q2.options.size) return false
+            for (index in q1.options.indices) {
+                if (!elementsEquals(q1.options[index].element, q2.options[index].element)) {
+                    return false
+                }
+            }
+            return answerEquals(q1.answer, q2.answer)
+        }
+
+        private fun elementsEquals(list1: List<Element>, list2: List<Element>): Boolean {
+            if (list1.size != list2.size) return false
+            for (index in list1.indices) {
+                val e1 = list1[index]
+                val e2 = list2[index]
+                if (e1.elementType != e2.elementType) return false
+                if (e1.content != e2.content) return false
+            }
+            return true
+        }
+
+        private fun answerEquals(a1: Answer, a2: Answer): Boolean {
+            if (a1.tfAnswer != a2.tfAnswer) return false
+            if (a1.optionAnswer != a2.optionAnswer) return false
+            return elementsEquals(a1.commonAnswer, a2.commonAnswer)
+        }
+
+        private fun loadAssetText(context: android.content.Context, fileName: String): String =
+            context.assets.open(fileName).use { it.bufferedReader().readText() }
+    }
+}

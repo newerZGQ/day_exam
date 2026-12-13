@@ -212,22 +212,22 @@ class MainActivity : BaseActivity() {
             binding.homeMainLayout.fragmentContent.layoutParams = layoutParams
         }
         animator.addListener(object : Animator.AnimatorListener {
-            override fun onAnimationStart(p0: Animator?) {
+            override fun onAnimationStart(animation: Animator) {
 
             }
 
-            override fun onAnimationEnd(p0: Animator?) {
+            override fun onAnimationEnd(animation: Animator) {
                 if (!SharedPreferenceUtil.getBoolean(Constants.HAS_GUIDE_FOCUS, false)) {
                     tryShowFocusGuide()
                     SharedPreferenceUtil.setBoolean(Constants.HAS_GUIDE_FOCUS, true)
                 }
             }
 
-            override fun onAnimationCancel(p0: Animator?) {
+            override fun onAnimationCancel(animation: Animator) {
 
             }
 
-            override fun onAnimationRepeat(p0: Animator?) {
+            override fun onAnimationRepeat(animation: Animator) {
 
             }
 

@@ -33,7 +33,7 @@ class CustomCheckBoxPreference: CheckBoxPreference {
         summaryView?.setTextColor(context.resources.getColor(com.gorden.dayexam.R.color.text_secondary))
         summaryView?.typeface = FontUtils[FontUtils.XWWK_FONT]
 
-        val iconView = holder.itemView.findViewById(R.id.icon) as? android.widget.ImageView
+        val iconView = holder.itemView.findViewById(android.R.id.icon) as? android.widget.ImageView
         iconView?.setColorFilter(context.resources.getColor(R.color.text_secondary))
     }
 }

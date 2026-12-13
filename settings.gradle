@@ -1,2 +1,11 @@
+pluginManagement {
+    repositories {
+        google()
+        maven { url 'https://maven.aliyun.com/repository/central' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
 include ':app'
 rootProject.name = "DayExam"

@@ -16,3 +16,10 @@
 .idea
 .claude
 .kyc-index
+/.gradle-home
+/.android-home
+/.android-sdk
+/.android-avd
+/.emulator-home
+/.tmp
+/.kotlin/

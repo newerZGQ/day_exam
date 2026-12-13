@@ -35,6 +35,8 @@ import com.gorden.dayexam.parser.FormatedPaperParser
 import com.gorden.dayexam.repository.DataRepository
 import com.gorden.dayexam.repository.AiNetworkException
 import com.gorden.dayexam.repository.AiResponseParseException
+import com.gorden.dayexam.parser.extract.UnsupportedDocumentFormatException
+import com.gorden.dayexam.parser.extract.DocumentExtractionException
 import com.gorden.dayexam.ui.dialog.EditTextDialog
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.gorden.dayexam.repository.AiNoApiKeyException
@@ -498,7 +500,13 @@ class PaperListFragment : Fragment() {
             }
         } ?: "Unknown Error"
 
-        val fullErrorMessage = "$userMessage\n\n${e.stackTraceToString()}"
+        // 不支持的格式是用户可理解的选择错误，不需要把整段堆栈甩给用户
+        val fullErrorMessage =
+            if (e is UnsupportedDocumentFormatException || e is DocumentExtractionException) {
+                userMessage
+            } else {
+                "$userMessage\n\n${e.stackTraceToString()}"
+            }
 
         // Custom ScrollView with max height (50% of screen height)
         val scrollView = object : ScrollView(context) {

@@ -4,7 +4,7 @@
     "body": [
       {
         "elementType": 0,
-        "content": "短暂解放轮回之印，3件神器回归原本的力量。大招持续期间，每次自己的普攻和技能造成伤害会叠加1层印记，最多10层。再次点击大招会消耗所有印记将力量击出，基础伤害为450点法术伤害，每层印记提升8%的伤害，描述的什么技能"
+        "content": "示例题干（请勿照抄）：地球绕太阳公转一周大约需要 ________ 天。"
       }
     ],
     "options": [],
@@ -12,7 +12,7 @@
       "commonAnswer": [
         {
           "elementType": 0,
-          "content": "九环之杖"
+          "content": "365"
         }
       ],
       "optionAnswer": [],
@@ -25,7 +25,7 @@
     "body": [
       {
         "elementType": 0,
-        "content": "短暂解放轮回之印，3件神器回归原本的力量。大招持续期间，每次自己的普攻和技能造成伤害会叠加1层印记，最多10层。再次点击大招会消耗所有印记将力量击出，基础伤害为450点法术伤害，每层印记提升8%的伤害，描述的是轮回之印么"
+        "content": "示例题干（请勿照抄）：水在标准大气压下的沸点是 100 摄氏度。"
       }
     ],
     "options": [],
@@ -41,7 +41,7 @@
     "body": [
       {
         "elementType": 0,
-        "content": "云缨与神兵“掠火”心念相通，每释放一个技能，便会领悟一层枪意，三层枪意分别为坚意、锐意和真意。使用普通攻击会消耗枪意，并施放对应的枪意技，减少一、二技能1.25冷却时间。描述的是云樱那个技能"
+        "content": "示例题干（请勿照抄）：下列哪个数是质数？"
       }
     ],
     "options": [
@@ -49,7 +49,7 @@
         "element": [
           {
             "elementType": 0,
-            "content": "枪意·掠火"
+            "content": "4"
           }
         ]
       },
@@ -57,7 +57,7 @@
         "element": [
           {
             "elementType": 0,
-            "content": "断月"
+            "content": "6"
           }
         ]
       },
@@ -65,7 +65,7 @@
         "element": [
           {
             "elementType": 0,
-            "content": "追云"
+            "content": "7"
           }
         ]
       },
@@ -73,14 +73,16 @@
         "element": [
           {
             "elementType": 0,
-            "content": "逐星"
+            "content": "9"
           }
         ]
       }
     ],
     "answer": {
       "commonAnswer": [],
-      "optionAnswer": [0],
+      "optionAnswer": [
+        2
+      ],
       "tfAnswer": false
     },
     "realAnswer": null
@@ -90,7 +92,7 @@
     "body": [
       {
         "elementType": 0,
-        "content": "艾琳普攻命中敌人后造成150(+20%法术攻击)法术伤害，并获得能量，能量满后艾琳消耗能量急速飞行。能量满后艾琳获得一次强化普攻，对首个命中的目标造成180(+30%法术攻击)法术伤害。艾琳是个什么英雄"
+        "content": "示例题干（请勿照抄）：下列哪些属于可再生能源？"
       }
     ],
     "options": [
@@ -98,7 +100,7 @@
         "element": [
           {
             "elementType": 0,
-            "content": "射手"
+            "content": "煤炭"
           }
         ]
       },
@@ -106,7 +108,7 @@
         "element": [
           {
             "elementType": 0,
-            "content": "法师"
+            "content": "风能"
           }
         ]
       },
@@ -114,7 +116,7 @@
         "element": [
           {
             "elementType": 0,
-            "content": "坦克"
+            "content": "太阳能"
           }
         ]
       },
@@ -122,22 +124,17 @@
         "element": [
           {
             "elementType": 0,
-            "content": "战士"
-          }
-        ]
-      },
-      {
-        "element": [
-          {
-            "elementType": 0,
-            "content": "刺客"
+            "content": "石油"
           }
         ]
       }
     ],
     "answer": {
       "commonAnswer": [],
-      "optionAnswer": [1, 3],
+      "optionAnswer": [
+        1,
+        2
+      ],
       "tfAnswer": false
     },
     "realAnswer": null
@@ -147,7 +144,7 @@
     "body": [
       {
         "elementType": 0,
-        "content": "当敌人的生命值低于30%，会被澜视作“猎物”。澜的技能和普攻对“猎物”额外造成10%的真实伤害。这是谁的被动"
+        "content": "示例题干（请勿照抄）：简述光合作用的基本作用。"
       }
     ],
     "options": [],
@@ -155,7 +152,7 @@
       "commonAnswer": [
         {
           "elementType": 0,
-          "content": "澜"
+          "content": "植物利用光能把二氧化碳和水转化为有机物，并释放氧气。"
         }
       ],
       "optionAnswer": [],
