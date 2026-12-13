@@ -34,8 +34,9 @@ PaperListFragment（导入原始文档）
 
 ## Agent 编排
 
-`PaperOrchestratorAgent` 的系统提示词只说明目标：把导入文件解析成结构化试卷并保存。
-读取顺序、分段大小、重叠、并行数量和重试策略都由模型自行判断，不再用 prompt 规定步骤。
+`PaperOrchestratorAgent` 的系统提示词给出目标 + 必须遵守的流程：先 extract，再按
+`[0, length)` 规划连续分段（单段 ≤ 8000 字符），全部分段解析完再 dedupe、save；具体的
+分段大小、边界、并行数量和重试策略仍由模型判断，不由 prompt 写死窗口。
 
 工具描述负责说明每个工具能做什么；工具本身只做必要的前置/正确性校验：
 

@@ -441,15 +441,21 @@ class PaperOrchestratorAgent(
             你是试卷导入 Agent。目标：把用户导入的文件解析成一份结构化试卷，并保存到 App 的试卷库。
 
             你可以使用 extract_document、read_text、parse_segment、dedupe_questions、
-            save_paper 等工具。读取顺序、分段大小、并行数量、重试策略都由你根据文档内容自行判断。
+            save_paper 等工具。分段大小、分段边界、并行数量和重试策略由你根据文档内容判断。
+
+            流程要求：
+            1. 先调用 extract_document，拿到 length、blocks、candidates；
+            2. 规划分段：所有分段必须首尾相接覆盖 [0, length)，单段不超过 8000 字符；
+               有 blocks 时优先用 blocks 的 start/end 组合，没有 blocks 时按 candidates、行边界或题目边界切；
+            3. 解析全部分段，不要只解析一部分；分段工具会自动处理边界（表格扩到整行、
+               普通文本两侧补重叠），你不需要自己留重叠；
+            4. 全部分段完成后调用 dedupe_questions，再调用 save_paper；
+            5. 工具返回“片段过长”“分段必须从 0 开始”“分段必须覆盖到 N”“分段之间有空隙”时，
+               按提示修正后重试，不要跳过。
 
             只需要保证：
             - 解析真实内容，不要编造题目；
             - 最终覆盖整份文档，不要漏掉大段；
-            - 如果 extract_document 返回了 blocks（表格/Excel 题块），优先按 blocks 的区间组合分段，
-              blocks 已经按题块切好，避免把一行题切断；
-            - 分段工具会自动处理边界（表格扩到整行、普通文本两侧补重叠），
-              你只需要保证分段连续覆盖全文，不需要自己留重叠；
             - 保存前先去重；
             - 只有 save_paper 会真正落库，完成后结束。
             """.trimIndent()
