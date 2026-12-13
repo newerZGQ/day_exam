@@ -191,7 +191,7 @@
     <string name="import_raw_document_desc">Parse questions with AI</string>
     <string name="import_formatted_document_title">Import Formatted Document</string>
     <string name="import_formatted_document_desc">Download template in settings</string>
-    <string name="ai_parse_success">AI Parsing Successful</string>
+    <string name="ai_parse_success">Parse succeeded</string>
     <string name="ai_api_key_missing">No AI API key configured. Please set Gemini or Deepseek API key in settings.</string>
     <string name="ai_parse_failed_no_questions">AI failed to parse any questions from the document</string>
     <string name="ai_parse_failed_prefix">AI Parse Failed: </string>
@@ -203,6 +203,18 @@
     <string name="toast_copy_success">Copied to clipboard</string>
     <string name="parsing_ai_please_wait">AI parsing may take time, please wait...</string>
     <string name="parsing_formatted_please_wait">Parsing, please do not leave...</string>
+    <string name="import_reading_file">Reading the selected file...</string>
+    <string name="import_failed_title">Import Failed</string>
+    <string name="import_failed_generic">Import failed, please try again</string>
+    <string name="import_no_file_selected">No file received, please pick it again</string>
+    <string name="import_only_first_file">Only one file can be imported at a time; the first one was chosen</string>
+    <string name="import_read_failed">Cannot read the selected file (permission missing?). Please pick it again.</string>
+    <string name="import_empty_file">The selected file is empty</string>
+    <string name="import_copy_failed">Failed to copy the selected file</string>
+    <string name="import_read_timeout">Timed out while reading the file, please try again</string>
+    <string name="formatted_parse_success">Imported %1$d questions</string>
+    <string name="ai_parse_timeout">AI parsing timed out after 15 minutes. Check the network and API key; if this is a &amp;&amp; template, use \"Import Formatted Document\" instead.</string>
+    <string name="ai_parse_template_hint">Tip: if the document is a template using &amp;&amp; markers (&amp;&amp;填空 / &amp;&amp;选项 / &amp;&amp;答案), use \"Import Formatted Document\" instead — it is offline and much faster.</string>
 
     <string name="ai_model_key">ai_model_key</string>
     <string name="ai_model_title">AI Model Selection</string>

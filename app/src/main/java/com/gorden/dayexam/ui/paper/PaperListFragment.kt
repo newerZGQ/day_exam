@@ -17,6 +17,7 @@ import android.view.View.MeasureSpec
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.SystemClock
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.ActivityResultLauncher
@@ -41,15 +42,26 @@ import com.gorden.dayexam.ui.dialog.EditTextDialog
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.gorden.dayexam.repository.AiNoApiKeyException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.lang.Exception
+import java.util.Locale
 
 class PaperListFragment : Fragment() {
     companion object {
         private const val TAG = "PaperImport"
+
+        /** 复制所选文件的最长等待时间。云盘/网络文件 provider 可能长时间不返回。 */
+        private const val COPY_TIMEOUT_MS = 2 * 60 * 1000L
+
+        /** 一次 AI 解析的最长等待时间，避免 Agent 卡住时弹窗无限转圈。 */
+        private const val AI_IMPORT_TIMEOUT_MS = 15 * 60 * 1000L
     }
 
     private var _binding: FragmentPaperListLayoutBinding? = null
@@ -68,9 +80,7 @@ class PaperListFragment : Fragment() {
     private val rawDocumentPickerLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
-                result.data?.data?.let { uri ->
-                    importRawDocumentFromUri(uri)
-                }
+                importFirstPickedFile(result.data) { uri -> importRawDocumentFromUri(uri) }
             }
         }
 
@@ -78,9 +88,7 @@ class PaperListFragment : Fragment() {
     private val formattedDocumentPickerLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
-                result.data?.data?.let { uri ->
-                    importFormattedDocumentFromUri(uri)
-                }
+                importFirstPickedFile(result.data) { uri -> importFormattedDocumentFromUri(uri) }
             }
         }
 
@@ -180,8 +188,41 @@ class PaperListFragment : Fragment() {
         }
     }
 
-    private  var loadingDialog: androidx.appcompat.app.AlertDialog? = null
+    private var loadingDialog: androidx.appcompat.app.AlertDialog? = null
     private var shouldClearScreenOn = false
+    private var loadingMessageResId: Int = 0
+    private var loadingDone: Int = -1
+    private var loadingTotal: Int = -1
+    private var loadingStartedAt: Long = 0L
+    private var loadingTicker: Job? = null
+
+    /**
+     * 文件选择器可能把结果放在 data 里，也可能只放在 clipData 里
+     * （多选模式或部分第三方文件管理器）。这里统一处理，绝不静默丢掉用户的选择。
+     */
+    private fun importFirstPickedFile(intent: Intent?, onPicked: (Uri) -> Unit) {
+        val uris = LinkedHashSet<Uri>()
+        intent?.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) {
+                clip.getItemAt(index)?.uri?.let(uris::add)
+            }
+        }
+        intent?.data?.let(uris::add)
+
+        val firstUri = uris.firstOrNull()
+        if (firstUri == null) {
+            Log.e(TAG, "file picker returned no uri, intent=$intent")
+            val ctx = context ?: return
+            Toast.makeText(ctx, R.string.import_no_file_selected, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (uris.size > 1) {
+            Log.w(TAG, "multiple files picked (${uris.size}), only the first one is imported")
+            val ctx = context ?: return
+            Toast.makeText(ctx, R.string.import_only_first_file, Toast.LENGTH_LONG).show()
+        }
+        onPicked(firstUri)
+    }
 
     private fun showLoadingDialog(messageResId: Int) {
         val context = context ?: return
@@ -197,6 +238,11 @@ class PaperListFragment : Fragment() {
             shouldClearScreenOn = false
         }
 
+        loadingMessageResId = messageResId
+        loadingDone = -1
+        loadingTotal = -1
+        loadingStartedAt = SystemClock.elapsedRealtime()
+
         if (loadingDialog == null) {
             val builder = AlertDialog.Builder(context)
             val view = LayoutInflater.from(context).inflate(R.layout.dialog_loading, null)
@@ -205,11 +251,51 @@ class PaperListFragment : Fragment() {
             builder.setCancelable(false) // Prevent user from dismissing
             loadingDialog = builder.create()
         }
-        
+
+        renderLoadingMessage()
         loadingDialog?.show()
+        startLoadingTicker()
+    }
+
+    /** 每秒钟刷新一次等待时长，模型很慢时用户也能看到界面仍然在动。 */
+    private fun startLoadingTicker() {
+        loadingTicker?.cancel()
+        loadingTicker = viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive) {
+                renderLoadingMessage()
+                delay(1_000)
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun renderLoadingMessage() {
+        val ctx = context ?: return
+        val messageView = loadingDialog?.findViewById<TextView>(R.id.message) ?: return
+        val base = if (loadingMessageResId != 0) ctx.getString(loadingMessageResId) else ""
+        val progress =
+            if (loadingTotal > 0) " (${loadingDone.coerceAtLeast(0)}/$loadingTotal)" else ""
+        val elapsedSeconds =
+            if (loadingStartedAt > 0L) {
+                (SystemClock.elapsedRealtime() - loadingStartedAt) / 1000L
+            } else {
+                0L
+            }
+        val elapsed = String.format(Locale.US, " · %02d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
+        messageView.text = "$base$progress$elapsed"
+    }
+
+    private fun setLoadingMessage(messageResId: Int) {
+        loadingMessageResId = messageResId
+        loadingDone = -1
+        loadingTotal = -1
+        renderLoadingMessage()
     }
 
     private fun dismissLoadingDialog() {
+        loadingTicker?.cancel()
+        loadingTicker = null
+        loadingStartedAt = 0L
         loadingDialog?.dismiss()
         val activity = activity ?: return
         if (shouldClearScreenOn) {
@@ -219,11 +305,21 @@ class PaperListFragment : Fragment() {
     }
 
     private fun updateLoadingMessage(done: Int, total: Int) {
-        val ctx = context ?: return
-        val messageView = loadingDialog?.findViewById<TextView>(R.id.message)
-        val base = ctx.getString(R.string.parsing_ai_please_wait)
-        val text = "($done/$total) $base"
-        messageView?.text = text
+        loadingDone = done
+        loadingTotal = total
+        renderLoadingMessage()
+    }
+
+    private fun showImportErrorDialog(message: String) {
+        if (!isAdded) {
+            Log.e(TAG, "import error while fragment detached: $message")
+            return
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.import_failed_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.dialog_confirm, null)
+            .show()
     }
 
     private fun enterEditMode() {
@@ -247,6 +343,7 @@ class PaperListFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        dismissLoadingDialog()
         super.onDestroyView()
         _binding = null
     }
@@ -314,137 +411,164 @@ class PaperListFragment : Fragment() {
     }
 
     /**
+     * 把文件选择器返回的 Uri 拷贝到应用私有目录。
+     * 任何一步失败都会抛出 [ImportFileException]，由调用方展示给用户，绝不静默返回。
+     */
+    private suspend fun copyPickedFileToImportDir(uri: Uri): File {
+        try {
+            val copied = withTimeoutOrNull(COPY_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    val context = requireContext()
+                    val fileName =
+                        resolveImportFileName(uri)
+                            .let { File(it).name }
+                            .ifBlank { "paper_${System.currentTimeMillis()}" }
+                    val destDir = File(context.filesDir, "imported_papers")
+                    if (!destDir.exists() && !destDir.mkdirs()) {
+                        throw ImportFileException(context.getString(R.string.import_copy_failed))
+                    }
+                    val destFile = File(destDir, fileName)
+                    val input =
+                        try {
+                            context.contentResolver.openInputStream(uri)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "openInputStream failed for $uri", e)
+                            null
+                        } ?: throw ImportFileException(context.getString(R.string.import_read_failed))
+                    input.use { source ->
+                        FileOutputStream(destFile).use { target -> source.copyTo(target) }
+                    }
+                    if (!destFile.exists() || destFile.length() <= 0L) {
+                        throw ImportFileException(context.getString(R.string.import_empty_file))
+                    }
+                    destFile
+                }
+            }
+            if (copied == null) {
+                throw ImportFileException(requireContext().getString(R.string.import_read_timeout))
+            }
+            return copied
+        } catch (e: ImportFileException) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "copy picked file failed uri=$uri", e)
+            throw ImportFileException(
+                requireContext().getString(R.string.import_copy_failed) + ": " + (e.message ?: "")
+            )
+        }
+    }
+
+    /**
      * 导入原始文档 - 使用AI解析试题
-     * 将系统文件选择器返回的 Uri 拷贝到应用缓存目录，再交给 PaperParser 解析
      */
     private fun importRawDocumentFromUri(uri: Uri) {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                // IO operations in IO dispatcher
-                withContext(Dispatchers.IO) {
-                    val context = requireContext()
-                    val fileName = resolveImportFileName(uri)
-                    val destDir = File(context.filesDir, "imported_papers")
-                    if (!destDir.exists()) {
-                        destDir.mkdirs()
-                    }
-                    val destFile = File(destDir, fileName)
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
+                showLoadingDialog(R.string.import_reading_file)
+                val destFile = copyPickedFileToImportDir(uri)
+                val fileName = destFile.name
+                Log.d(TAG, "raw import start file=$fileName size=${destFile.length()}")
 
-                    withContext(Dispatchers.Main) {
-                        showLoadingDialog(R.string.parsing_ai_please_wait)
-                    }
-
-                    if (!destFile.exists()) {
-                        Log.e(TAG, "raw import destination file missing")
-                        return@withContext
-                    }
-                    // Check if paper already exists before parsing
-                    if (AiPaperParser.checkExist(destFile.absolutePath)) {
-                        Log.d(TAG, "raw import skipped: paper already exists")
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.toast_paper_already_exists),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                        return@withContext
-                    }
-
-                    // 使用 AI 解析原始文档，并在每个分块解析完成时更新进度
-                    Log.d(TAG, "raw import start file=$fileName size=${destFile.length()}")
-                    AiPaperParser.parseFromFile(destFile.absolutePath, progressCallback = { done, total ->
-                        withContext(Dispatchers.Main) {
-                            updateLoadingMessage(done, total)
-                        }
-                    })
-                        .onSuccess {
-                            Log.d(TAG, "raw import success file=$fileName")
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.ai_parse_success),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }.onFailure { e ->
-                            Log.e(TAG, "raw import failed file=$fileName", e)
-                            withContext(Dispatchers.Main) {
-                                showAiErrorDialog(e)
-                            }
-                        }
+                if (withContext(Dispatchers.IO) { AiPaperParser.checkExist(destFile.absolutePath) }) {
+                    Log.d(TAG, "raw import skipped: paper already exists")
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.toast_paper_already_exists,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@launch
                 }
+
+                setLoadingMessage(R.string.parsing_ai_please_wait)
+                val result = withTimeoutOrNull(AI_IMPORT_TIMEOUT_MS) {
+                    withContext(Dispatchers.IO) {
+                        AiPaperParser.parseFromFile(
+                            destFile.absolutePath,
+                            progressCallback = { done, total ->
+                                withContext(Dispatchers.Main) {
+                                    updateLoadingMessage(done, total)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                when {
+                    result == null -> {
+                        Log.e(TAG, "raw import timed out file=$fileName")
+                        showImportErrorDialog(getString(R.string.ai_parse_timeout))
+                    }
+                    result.isSuccess -> {
+                        Log.d(TAG, "raw import success file=$fileName")
+                        Toast.makeText(
+                            requireContext(),
+                            R.string.ai_parse_success,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    else -> {
+                        val error =
+                            result.exceptionOrNull() ?: RuntimeException("unknown AI parse error")
+                        Log.e(TAG, "raw import failed file=$fileName", error)
+                        showAiErrorDialog(error)
+                    }
+                }
+            } catch (e: ImportFileException) {
+                Log.e(TAG, "raw import file error", e)
+                showImportErrorDialog(e.message ?: getString(R.string.import_failed_generic))
             } catch (e: Exception) {
                 Log.e(TAG, "raw import crashed", e)
-                if (isAdded) {
-                    showAiErrorDialog(e)
-                }
+                showAiErrorDialog(e)
             } finally {
-                withContext(Dispatchers.Main) {
-                    dismissLoadingDialog()
-                }
+                dismissLoadingDialog()
             }
         }
     }
 
     /**
      * 导入格式化文档 - 使用模版格式解析
-     * 将系统文件选择器返回的 Uri 拷贝到应用缓存目录，再交给 PaperParser 解析
      */
     private fun importFormattedDocumentFromUri(uri: Uri) {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                // IO operations in IO dispatcher
-                withContext(Dispatchers.IO) {
-                    val context = requireContext()
-                    val fileName = resolveImportFileName(uri)
-                    val destDir = File(context.filesDir, "imported_papers")
-                    if (!destDir.exists()) {
-                        destDir.mkdirs()
-                    }
-                    val destFile = File(destDir, fileName)
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(destFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
+                showLoadingDialog(R.string.import_reading_file)
+                val destFile = copyPickedFileToImportDir(uri)
+                val fileName = destFile.name
+                Log.d(TAG, "formatted import start file=$fileName size=${destFile.length()}")
 
-                    if (!destFile.exists()) {
-                        Log.e(TAG, "formatted import destination file missing")
-                        return@withContext
+                if (withContext(Dispatchers.IO) {
+                        FormatedPaperParser.checkExist(destFile.absolutePath)
                     }
-                    withContext(Dispatchers.Main) {
-                        showLoadingDialog(R.string.parsing_formatted_please_wait)
-                    }
-                    // Check if paper already exists before parsing
-                    if (FormatedPaperParser.checkExist(destFile.absolutePath)) {
-                        Log.d(TAG, "formatted import skipped: paper already exists")
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.toast_paper_already_exists),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                        return@withContext
-                    }
-
-                    // 使用模版格式解析
-                    Log.d(TAG, "formatted import start file=$fileName size=${destFile.length()}")
-                    FormatedPaperParser.parseFromFile(destFile.absolutePath)
-                    Log.d(TAG, "formatted import success file=$fileName")
+                ) {
+                    Log.d(TAG, "formatted import skipped: paper already exists")
+                    Toast.makeText(
+                        requireContext(),
+                        R.string.toast_paper_already_exists,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@launch
                 }
+
+                setLoadingMessage(R.string.parsing_formatted_please_wait)
+                val questionCount = withContext(Dispatchers.IO) {
+                    FormatedPaperParser.parseFromFile(destFile.absolutePath)
+                }
+                Log.d(TAG, "formatted import success file=$fileName questions=$questionCount")
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.formatted_parse_success, questionCount),
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (e: ImportFileException) {
+                Log.e(TAG, "formatted import file error", e)
+                showImportErrorDialog(e.message ?: getString(R.string.import_failed_generic))
             } catch (e: Exception) {
                 Log.e(TAG, "formatted import crashed", e)
+                showImportErrorDialog(e.message ?: getString(R.string.import_failed_generic))
             } finally {
-                withContext(Dispatchers.Main) {
-                    dismissLoadingDialog()
-                }
+                dismissLoadingDialog()
             }
         }
     }
@@ -486,6 +610,10 @@ class PaperListFragment : Fragment() {
     }
 
     private fun showAiErrorDialog(e: Throwable) {
+        if (!isAdded) {
+            Log.e(TAG, "AI import error while fragment detached", e)
+            return
+        }
         val context = requireContext()
         val userMessage = when (e) {
             is AiNetworkException -> context.getString(R.string.error_ai_network, e.message)
@@ -505,7 +633,7 @@ class PaperListFragment : Fragment() {
             if (e is UnsupportedDocumentFormatException || e is DocumentExtractionException) {
                 userMessage
             } else {
-                "$userMessage\n\n${e.stackTraceToString()}"
+                "$userMessage\n\n${context.getString(R.string.ai_parse_template_hint)}\n\n${e.stackTraceToString()}"
             }
 
         // Custom ScrollView with max height (50% of screen height)
@@ -541,3 +669,6 @@ class PaperListFragment : Fragment() {
     }
 
 }
+
+/** 导入文件准备阶段（读取/复制）的用户可见错误，不展示堆栈。 */
+private class ImportFileException(message: String) : Exception(message)

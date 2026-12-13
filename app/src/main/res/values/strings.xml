@@ -181,7 +181,7 @@
     <string name="import_raw_document_desc">使用AI解析试题</string>
     <string name="import_formatted_document_title">导入格式化文档</string>
     <string name="import_formatted_document_desc">在设置页下载模版</string>
-    <string name="ai_parse_success">AI 解析成功</string>
+    <string name="ai_parse_success">解析成功</string>
     <string name="ai_api_key_missing">未配置 AI API Key。请在设置中配置 Gemini 或 Deepseek API Key。</string>
     <string name="ai_parse_failed_no_questions">AI 未能从文档中解析出任何试题</string>
     <string name="ai_parse_failed_prefix">AI 解析失败: </string>
@@ -193,6 +193,18 @@
     <string name="toast_copy_success">已复制到剪切板</string>
     <string name="parsing_ai_please_wait">AI 解析耗时较长，请耐心等待...</string>
     <string name="parsing_formatted_please_wait">解析中，请勿离开...</string>
+    <string name="import_reading_file">正在读取文件...</string>
+    <string name="import_failed_title">导入失败</string>
+    <string name="import_failed_generic">导入失败，请重试</string>
+    <string name="import_no_file_selected">没有获取到所选文件，请重新选择</string>
+    <string name="import_only_first_file">一次只能导入一个文件，已选择第一个</string>
+    <string name="import_read_failed">无法读取所选文件，可能没有访问权限，请重新选择</string>
+    <string name="import_empty_file">所选文件为空，请检查文件内容</string>
+    <string name="import_copy_failed">复制所选文件失败</string>
+    <string name="import_read_timeout">读取文件超时，请重试</string>
+    <string name="formatted_parse_success">导入成功，共 %1$d 道题</string>
+    <string name="ai_parse_timeout">AI 解析超时（15 分钟）。请检查网络与 API Key；如果文件是带 &amp;&amp; 标记的模板，请改用「导入格式化文档」。</string>
+    <string name="ai_parse_template_hint">提示：如果文档是带 &amp;&amp;填空 / &amp;&amp;选项 / &amp;&amp;答案 标记的模板，请改用「导入格式化文档」，无需 AI、速度更快。</string>
 
     <string name="ai_model_key">ai_model_key</string>
     <string name="ai_model_title">AI 模型选择</string>

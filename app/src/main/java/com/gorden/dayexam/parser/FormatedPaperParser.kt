@@ -37,10 +37,11 @@ object FormatedPaperParser {
     /**
      * Parse a file from the given path, save PaperInfo to database,
      * and cache questions as JSON with images in a hash-based folder structure.
-     * 
+     *
      * @param filePath The absolute path to the document file to parse
+     * @return the number of parsed questions
      */
-    fun parseFromFile(filePath: String) {
+    fun parseFromFile(filePath: String): Int {
         val file = File(filePath)
         if (!file.exists()) {
             throw IllegalArgumentException("File does not exist: $filePath")
@@ -54,6 +55,13 @@ object FormatedPaperParser {
         ParserContext.prepare(fileHash)
         // Parse the document to get questions and image data
         val (questionDetails, imageHashToData) = parseDocument(filePath)
+
+        // 没有解析到题目时不要把空试卷写进列表，直接让调用方提示用户检查模板格式。
+        if (questionDetails.isEmpty()) {
+            throw IllegalStateException(
+                "没有解析到题目，请检查文档是否符合模板格式（&&填空 / &&选项 / &&答案 ...）"
+            )
+        }
         
         // Save all data after parsing is complete
         // 1. Save cached images with proper path structure
@@ -71,6 +79,7 @@ object FormatedPaperParser {
         
         // 3. Save questions to JSON file
         saveQuestionsToCache(questionDetails)
+        return questionDetails.size
     }
 
     /**
