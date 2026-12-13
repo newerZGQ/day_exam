@@ -90,19 +90,34 @@ class SingleChoiceViewHolder(itemView: View): BaseQuestionViewHolder(itemView) {
     }
 
     private fun switchToAnsweredOptionsView(paperInfo: PaperInfo, question: QuestionDetail) {
-        question.options.forEachIndexed { index, optionItemWithElement ->
-            val realAnswer = question.realAnswer?.optionAnswer?.firstOrNull() ?: -1
-            val correctAnswer = question.answer.optionAnswer.firstOrNull() ?: -1
+        val context = itemView.context
+        val realAnswer = question.realAnswer?.optionAnswer?.firstOrNull()
+        val correctAnswer = question.answer.optionAnswer.firstOrNull()
 
-            val optionCardView = optionContainer.getChildAt(index)
-            if (correctAnswer == index) {
-                optionCardView.setBackgroundColor(itemView.context.getColor(R.color.state_success))
-            } else if (realAnswer == index) {
-                optionCardView.setBackgroundColor(itemView.context.getColor(R.color.state_error))
-            } else {
-                optionCardView.setBackgroundColor(itemView.context.getColor(R.color.state_default))
+        // 必须重建选项，不能假设 ViewHolder 里还留着当前题目的子 View。
+        optionContainer.removeAllViews()
+        question.options.forEachIndexed { index, optionItemWithElement ->
+            val optionTag = (index + 'A'.toInt()).toChar().toString()
+            val optionCardView = OptionCardView(context)
+            optionCardView.setContent(
+                paperInfo,
+                optionItemWithElement.element,
+                optionTag,
+                ElementViewListener()
+            )
+            val color = when {
+                correctAnswer == index -> R.color.state_success
+                realAnswer == index -> R.color.state_error
+                else -> R.color.state_default
             }
-            optionCardView.setOnClickListener {}
+            optionCardView.setBackgroundColor(context.getColor(color))
+            optionCardView.setOnClickListener { }
+            val layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            layoutParams.topMargin = ScreenUtils.dp2px(8f)
+            optionContainer.addView(optionCardView, layoutParams)
         }
     }
 

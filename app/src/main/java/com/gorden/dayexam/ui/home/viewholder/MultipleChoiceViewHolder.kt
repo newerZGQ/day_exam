@@ -31,6 +31,8 @@ class MultipleChoiceViewHolder(itemView: View): BaseQuestionViewHolder(itemView)
         question: QuestionDetail,
         isRememberMode: Boolean
     ) {
+        // ViewPager2 会复用 ViewHolder；不清空会把上一题的选中项带到下一题。
+        selectedOptions.clear()
         if (isRememberMode) {
             question.realAnswer = null
         }
@@ -118,34 +120,44 @@ class MultipleChoiceViewHolder(itemView: View): BaseQuestionViewHolder(itemView)
     }
 
     private fun switchToAnsweredOptionsView(paperInfo: PaperInfo, question: QuestionDetail) {
-        val selectedOptions = question.realAnswer?.optionAnswer
-        if (selectedOptions.isNullOrEmpty()) {
-            return
-        }
-        val answer = question.answer.optionAnswer
         val context = itemView.context
-        if (answer.isEmpty()) {
+        val correctAnswer = question.answer.optionAnswer
+        val selectedAnswer = question.realAnswer?.optionAnswer.orEmpty()
+        if (correctAnswer.isEmpty()) {
             Toast.makeText(
                 context,
                 context.getString(R.string.toast_please_check_answer_content),
                 Toast.LENGTH_SHORT).show()
-            return
         }
+
+        // 不能复用 optionContainer 里上一题的子 View：选项数量/内容都可能不同。
+        optionContainer.removeAllViews()
         question.options.forEachIndexed { index, optionItemWithElement ->
-            if (answer.contains(index) && selectedOptions.contains(index)) {
-                optionContainer.getChildAt(index)
-                    .setBackgroundColor(context.getColor(R.color.state_success))
-            } else if (answer.contains(index) && !selectedOptions.contains(index)) {
-                optionContainer.getChildAt(index)
-                    .setBackgroundColor(context.getColor(R.color.state_warning))
-            } else if (!answer.contains(index) && selectedOptions.contains(index)) {
-                optionContainer.getChildAt(index)
-                    .setBackgroundColor(context.getColor(R.color.state_error))
-            } else {
-                optionContainer.getChildAt(index)
-                    .setBackgroundColor(context.getColor(R.color.state_default))
+            val optionTag = (index + 'A'.toInt()).toChar()
+            val optionCardView = OptionCardView(context)
+            optionCardView.setContent(
+                paperInfo,
+                optionItemWithElement.element,
+                optionTag.toString(),
+                ElementViewListener()
+            )
+            val color = when {
+                correctAnswer.contains(index) && selectedAnswer.contains(index) ->
+                    R.color.state_success
+                correctAnswer.contains(index) && !selectedAnswer.contains(index) ->
+                    R.color.state_warning
+                !correctAnswer.contains(index) && selectedAnswer.contains(index) ->
+                    R.color.state_error
+                else -> R.color.state_default
             }
-            optionContainer.getChildAt(index).setOnClickListener {  }
+            optionCardView.setBackgroundColor(context.getColor(color))
+            optionCardView.setOnClickListener { }
+            val layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            layoutParams.topMargin = ScreenUtils.dp2px(8f)
+            optionContainer.addView(optionCardView, layoutParams)
         }
     }
 

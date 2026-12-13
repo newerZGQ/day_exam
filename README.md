@@ -35,7 +35,7 @@ Build Requirements:
 
 JDK 17
 
-Android SDK (API 31)
+Android SDK (API 37)
 
 ## ⚖️ Open Source License
 This project is released under the GNU Affero General Public License v3.0.
@@ -49,10 +49,11 @@ This application is built with privacy in mind:
 
 ✅ Contains No Advertisements
 
-✅ All data is stored locally
+✅ Papers, images and study records are stored locally
+
+⚠️ AI import sends the document you choose (and the original file for scanned PDFs/images) over HTTPS to the AI provider selected in Settings (DeepSeek or Google Gemini). Formatted-document import works fully offline.
 
 ✅ Respects your privacy
 
 ## 🤝 Contribution
 Contributions are welcome! Feel free to submit Issues and Pull Requests.
-

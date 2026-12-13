@@ -20,6 +20,11 @@ android {
         viewBinding true
     }
 
+    lint {
+        // Glide 的 NotificationTarget 会触发该检查，但本应用不发送通知。
+        disable += 'NotificationPermission'
+    }
+
     buildTypes {
 
         debug {
@@ -27,7 +32,12 @@ android {
         }
 
         release {
-            minifyEnabled true
+            // R8 与 pdfbox-android/ADK 带入的 kxml2 冲突：
+            // "Library class android.content.res.XmlResourceParser implements
+            // program class org.xmlpull.v1.XmlPullParser"。
+            // 在替换 PDF 抽取库或为 kxml2 剥离 org.xmlpull 之前，先关闭压缩，
+            // 否则 release 包无法产出（原来的 keep-all 规则本来也没有实际裁剪效果）。
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

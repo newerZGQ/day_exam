@@ -80,8 +80,10 @@
     <string name="agree">同意</string>
     <string name="toast_please_select_option">请选择选项</string>
     <string name="toast_please_check_answer_content">请检查问题的答案是否存在</string>
-    <string name="privacy_message_dialog">亲爱的用户，您好！\n感谢您使用天天背题。\n天天背题是一款刷题软件，题目来源是用户按照一定规则编辑的word文档，不会搜集任何用户隐私信息。\n天天背题所需权限声明\nsd卡权限\n由于app内刷题内容的来源是用户的word文档，所以需要有读取sd卡文档的权限。 \n由于app有备份的能力，备份位置是sd卡的应用缓存文件夹，所以要有写入sd卡的能力\n网络权限\n由于app需要搜集crash时的日志并上传至微软的appcenter服务器，用于后续app优化，所以要有访问互联网的权限\n软件名称：天天背题\n隐私政策：</string>
+    <string name="privacy_message_dialog">亲爱的用户，感谢使用天天背题。\n\n天天背题将试卷、图片和学习记录保存在本机，不需要账号，也不包含广告或第三方统计 SDK。\n\n使用“AI 导入”时，您选择的文档内容会通过 HTTPS 发送给您在设置中选择的 AI 服务商（DeepSeek 或 Google Gemini）用于解析；扫描版 PDF 或图片还会把原文件发送给 DeepSeek OCR。请勿导入包含敏感信息的材料，建议先阅读服务商的隐私政策。\n\n保存题目截图时，图片会写入系统相册（Android 10 以下需要存储权限）。网络权限仅用于 AI 导入；不联网也可以使用“格式化文档导入”。\n\n隐私政策：</string>
     <string name="privacy_link">http://zgq2015.gitee.io/dayexam_web/</string>
+    <string name="privacy_disagree">不同意并退出</string>
+    <string name="privacy_link_failed">无法打开隐私政策链接</string>
     // float button
     <string name="edit_current_question">编辑当前试题</string>
     <string name="reset_current_question">重置当前试题</string>
@@ -128,13 +130,11 @@
     <string name="please_select_backup">请选择备份文件</string>
     <string name="privacy_key">privacy_key</string>
     <string name="privacy_title">隐私政策</string>
-    <string name="privacy_summary">天天背题不会搜集您的任何隐私信息</string>
+    <string name="privacy_summary">了解本地存储与 AI 导入的数据使用方式</string>
     <string name="privacy_and_help_key">privacy_and_help</string>
     <string name="privacy_and_help">隐私与帮助</string>
     <string name="privacy_dialog_title">隐私政策</string>
-    <string name="privacy_dialog_content">
-        天天背题隐私政策\n声明\n天天背题仅会查询以下几个信息，这些信息都与您的个人隐私无关：\n1. app的错误日志，app运行时如果出现闪退，我们会将错误日志上传至服务器，错误日志会有您的设备型号，但是不会访问您的隐私\n2. sd卡的文件，天天背题的主要功能是从您的sd卡中读取word文档并解析到数据库，该过程需要您主动选择对应文件。除此之外，天天背题不会主动访问您的sd卡内容
-    </string>
+    <string name="privacy_dialog_content">天天背题隐私政策\n\n1. 本地数据：试卷、图片和学习记录保存在本机应用目录中，不需要账号，不包含广告或第三方统计 SDK。\n2. AI 导入：使用“AI 导入”时，文档内容会通过 HTTPS 发送给您在设置中选择的 AI 服务商（DeepSeek 或 Google Gemini）；扫描版 PDF 或图片会把原文件发送给 DeepSeek OCR。请勿导入包含敏感信息的材料。\n3. 网络权限：仅用于 AI 导入和 OCR；格式化文档导入可离线使用。\n4. 相册：保存题目截图时会写入系统相册，Android 10 以下需要存储权限。\n5. 删除与备份：卸载应用会删除本机数据；云端服务商侧的数据处理以其隐私政策为准。\n\n详细说明：http://zgq2015.gitee.io/dayexam_web/</string>
     <string name="bilibili_video_help_key">bilibili_video_help</string>
     <string name="bilibili_video_help_title">哔哩哔哩帮助视频</string>
     <string name="bilibili_video_help_summary">up主: 上帝用左手</string>

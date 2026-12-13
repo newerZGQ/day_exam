@@ -79,8 +79,10 @@
     <string name="agree">Agree</string>
     <string name="toast_please_select_option">Please Select Option</string>
     <string name="toast_please_check_answer_content">Please Check Answer</string>
-    <string name="privacy_message_dialog">Hello everyone, Thanks for your usage of DayExam, DayExam is a tool app for who learning knowledge.</string>
-    <string name="privacy_link"></string>
+    <string name="privacy_message_dialog">Dear user, thank you for using DayExam.\n\nPapers, images and study records are stored locally on your device. No account is required, and the app contains no ads or third-party analytics SDK.\n\nWhen you use AI import, the document you choose is sent over HTTPS to the AI provider selected in Settings (DeepSeek or Google Gemini) for parsing; for scanned PDFs or images, the original file is also sent to DeepSeek OCR. Do not import sensitive material, and please review the provider\'s privacy policy first.\n\nScreenshots you save are written to the system gallery (storage permission is required before Android 10). Network access is used only for AI import; formatted-document import works offline.\n\nPrivacy policy: </string>
+    <string name="privacy_link">http://zgq2015.gitee.io/dayexam_web/</string>
+    <string name="privacy_disagree">Decline and exit</string>
+    <string name="privacy_link_failed">Unable to open the privacy policy</string>
     // float button
     <string name="edit_current_question">Edit Question</string>
     <string name="reset_current_question">Reset</string>
@@ -127,13 +129,11 @@
     <string name="please_select_backup">Select Backup</string>
     <string name="privacy_key">privacy_key</string>
     <string name="privacy_title">Privacy</string>
-    <string name="privacy_summary">We guarantee not to reveal your personal information</string>
+    <string name="privacy_summary">How local storage and AI import handle your data</string>
     <string name="privacy_and_help_key">privacy_and_help</string>
     <string name="privacy_and_help">Privacy And Help</string>
     <string name="privacy_dialog_title">Privacy Statement</string>
-    <string name="privacy_dialog_content">
-        We guarantee not to reveal your personal information
-    </string>
+    <string name="privacy_dialog_content">DayExam privacy policy\n\n1. Local data: papers, images and study records are stored in the app\'s local directory. No account is required, and there is no advertising or third-party analytics SDK.\n2. AI import: when you use AI import, document content is sent over HTTPS to the AI provider selected in Settings (DeepSeek or Google Gemini); for scanned PDFs or images, the original file is sent to DeepSeek OCR. Do not import sensitive material.\n3. Network: used only for AI import and OCR. Formatted-document import works offline.\n4. Gallery: saved question screenshots are written to the system gallery; storage permission is required before Android 10.\n5. Deletion and backup: uninstalling the app removes local data. Data processed by cloud providers is governed by their privacy policies.\n\nDetails: http://zgq2015.gitee.io/dayexam_web/</string>
     <string name="bilibili_video_help_key">bilibili_video_help</string>
     <string name="bilibili_video_help_title">Developing</string>
     <string name="bilibili_video_help_summary">Developing</string>

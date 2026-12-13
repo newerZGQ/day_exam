@@ -4,9 +4,14 @@ import android.animation.Animator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
-import android.text.SpannableString
 import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
+import android.util.Log
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
@@ -14,10 +19,12 @@ import android.view.View
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.Toolbar
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.content.ContextCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import com.gorden.dayexam.databinding.ActivityMainBinding
 import com.gorden.dayexam.repository.DataRepository
@@ -42,8 +49,8 @@ class MainActivity : BaseActivity() {
     private lateinit var drawerLayout: DrawerLayout
     private val shortCutSheet = ShortCutSheetDialog()
     private val searchSheet = SearchSheetDialog()
-    private val homeFragment = HomeFragment()
-    private val paperListFragment = PaperListFragment()
+    private lateinit var homeFragment: HomeFragment
+    private lateinit var paperListFragment: PaperListFragment
     private var curPaperId = 0
     private var lastHomepagePosition = -1
 
@@ -56,6 +63,8 @@ class MainActivity : BaseActivity() {
     companion object {
         const val SELECT_QUESTION_REQUEST_CODE = 201
         const val SELECT_QUESTION_RESULT_CODE = 202
+        private const val HOME_FRAGMENT_TAG = "home_fragment"
+        private const val PAPER_LIST_FRAGMENT_TAG = "paper_list_fragment"
     }
 
     @SuppressLint("ResourceType")
@@ -66,8 +75,8 @@ class MainActivity : BaseActivity() {
         drawerLayout = binding.drawerLayout
         initDrawerWidth()
         initToolBar()
-        initFab()
         initFragment()
+        initFab()
         registerEvent()
         observeDContext()
         observeTodayStudyCount()
@@ -133,11 +142,20 @@ class MainActivity : BaseActivity() {
     }
 
     private fun initFragment() {
-        supportFragmentManager
-            .beginTransaction()
-            .add(binding.homeMainLayout.fragmentContent.id, homeFragment)
-            .add(binding.paperListContainer.id, paperListFragment)
-            .commit()
+        val fragmentManager = supportFragmentManager
+        // Activity 重建时 FragmentManager 已经恢复了旧实例，这里必须复用，不能再 add。
+        homeFragment = fragmentManager.findFragmentByTag(HOME_FRAGMENT_TAG) as? HomeFragment
+            ?: HomeFragment().also { fragment ->
+                fragmentManager.beginTransaction()
+                    .add(binding.homeMainLayout.fragmentContent.id, fragment, HOME_FRAGMENT_TAG)
+                    .commitNow()
+            }
+        paperListFragment = fragmentManager.findFragmentByTag(PAPER_LIST_FRAGMENT_TAG) as? PaperListFragment
+            ?: PaperListFragment().also { fragment ->
+                fragmentManager.beginTransaction()
+                    .add(binding.paperListContainer.id, fragment, PAPER_LIST_FRAGMENT_TAG)
+                    .commitNow()
+            }
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -274,19 +292,63 @@ class MainActivity : BaseActivity() {
     }
 
     private fun checkPrivacyDialog() {
-        val hasShowPrivacy = SharedPreferenceUtil.getBoolean(HAS_AGREE_PRIVACY_KEY, false)
-        if (!hasShowPrivacy) {
-            val spannableString = SpannableStringBuilder(getString(R.string.privacy_message_dialog))
-            val privacyLink = getString(R.string.privacy_link)
-            val linkSpannable = SpannableString(privacyLink)
-            spannableString.append(linkSpannable)
-            AlertDialog.Builder(this)
-                .setMessage(spannableString)
-                .setCancelable(false)
-                .setPositiveButton(
-                    getString(R.string.agree)
-                ) { p0, p1 -> SharedPreferenceUtil.setBoolean(HAS_AGREE_PRIVACY_KEY, true) }
-                .create().show()
+        if (SharedPreferenceUtil.getBoolean(HAS_AGREE_PRIVACY_KEY, false)) {
+            return
+        }
+
+        val message = SpannableStringBuilder(getString(R.string.privacy_message_dialog))
+        val privacyLink = getString(R.string.privacy_link)
+        if (privacyLink.isNotBlank()) {
+            message.append('\n')
+            val start = message.length
+            message.append(privacyLink)
+            message.setSpan(
+                object : ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        openPrivacyPolicy()
+                    }
+
+                    override fun updateDrawState(ds: TextPaint) {
+                        super.updateDrawState(ds)
+                        ds.color = ContextCompat.getColor(this@MainActivity, R.color.text_accent)
+                        ds.isUnderlineText = true
+                    }
+                },
+                start,
+                message.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.privacy_dialog_title)
+            .setMessage(message)
+            .setCancelable(false)
+            .setPositiveButton(R.string.agree) { _, _ ->
+                SharedPreferenceUtil.setBoolean(HAS_AGREE_PRIVACY_KEY, true)
+            }
+            .setNegativeButton(R.string.privacy_disagree) { _, _ ->
+                finishAffinity()
+            }
+            .create()
+        // AlertDialog 的 message TextView 默认没有 LinkMovementMethod，ClickableSpan 不会响应点击。
+        dialog.setOnShowListener {
+            dialog.findViewById<TextView>(android.R.id.message)
+                ?.movementMethod = LinkMovementMethod.getInstance()
+        }
+        dialog.show()
+    }
+
+    private fun openPrivacyPolicy() {
+        val url = getString(R.string.privacy_link)
+        if (url.isBlank()) {
+            return
+        }
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure { error ->
+            Log.w("MainActivity", "open privacy policy failed", error)
+            Toast.makeText(this, R.string.privacy_link_failed, Toast.LENGTH_SHORT).show()
         }
     }
 

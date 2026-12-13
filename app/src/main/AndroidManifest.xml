@@ -24,10 +24,6 @@
             </intent-filter>
         </activity>
         <activity android:name=".ui.home.ImagePreviewActivity" />
-        <activity
-            android:name=".ui.home.shortcut.FastQuestionSelectActivity"
-            android:theme="@style/AppTheme.NoActionBar">
-        </activity>
         <activity android:name=".ui.settings.SettingsActivity"
             android:theme="@style/AppTheme.NoActionBar"/>
     </application>
